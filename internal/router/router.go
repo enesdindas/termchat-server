@@ -30,6 +30,12 @@ func New(db *sql.DB, h *hub.Hub, jwtSecret string, jwtExpiryHours int) http.Hand
 	msgH := &handlers.MessageHandler{DB: db}
 	dmH := &handlers.DMHandler{DB: db}
 
+	// Health check (used by Render and load balancers)
+	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"status":"ok"}`))
+	})
+
 	// Auth endpoints (no JWT required)
 	r.Post("/auth/register", authH.Register)
 	r.Post("/auth/login", authH.Login)

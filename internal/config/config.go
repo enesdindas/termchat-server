@@ -20,7 +20,11 @@ func Load() Config {
 		}
 	}
 
+	// SERVER_PORT takes priority; fall back to PORT (Render injects this)
 	port := os.Getenv("SERVER_PORT")
+	if port == "" {
+		port = os.Getenv("PORT")
+	}
 	if port == "" {
 		port = "8080"
 	}

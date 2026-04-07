@@ -2,48 +2,68 @@
 
 Go backend for termchat — a terminal chat application. Provides REST and WebSocket APIs for channels, direct messages, and real-time delivery.
 
-## Requirements
+**Looking to use termchat?** Install the client: [enesdindas/termchat-client](https://github.com/enesdindas/termchat-client)
 
-- Go 1.21+ with CGO enabled (for SQLite)
-- `gcc` / clang (comes with Xcode Command Line Tools on macOS)
+## Self-hosting
 
-## Quick Start
+### Docker (recommended)
 
 ```bash
-# Run locally (creates termchat.db in current directory)
+docker build -t termchat-server .
+docker run -p 8080:8080 \
+  -e JWT_SECRET=change-this-secret \
+  -e DB_PATH=/data/termchat.db \
+  -v $(pwd)/data:/data \
+  termchat-server
+```
+
+### From source
+
+Requires Go 1.21+ with CGO enabled (needs `gcc`).
+
+```bash
+git clone https://github.com/enesdindas/termchat-server
+cd termchat-server
 make run
-
-# Or with custom config
-SERVER_PORT=8080 DB_PATH=./data/chat.db JWT_SECRET=mysecret make run
 ```
 
-## Docker
+Point the client at your server:
 
 ```bash
-make docker-up    # Start server in Docker (port 8080)
-make docker-down  # Stop
+TERMCHAT_SERVER=http://your-server:8080 termchat
 ```
+
+### Deploy to Render (free)
+
+1. Fork this repo
+2. Go to [dashboard.render.com](https://dashboard.render.com) → New → Blueprint
+3. Connect your fork — `render.yaml` is already configured
+4. Click Apply
+
+Render will build the Docker image and deploy automatically. `JWT_SECRET` is auto-generated.
 
 ## Configuration
 
-All configuration is via environment variables:
-
 | Variable | Default | Description |
 |---|---|---|
-| `SERVER_PORT` | `8080` | HTTP listen port |
+| `SERVER_PORT` | `8080` | HTTP listen port (Render sets `PORT` automatically) |
 | `DB_PATH` | `./termchat.db` | SQLite database file path |
-| `JWT_SECRET` | `dev-secret-change-in-production` | JWT signing secret |
+| `JWT_SECRET` | `dev-secret-change-in-production` | JWT signing secret — **change this in production** |
 | `JWT_EXPIRY_HOURS` | `168` | Token expiry in hours (7 days) |
 
 ## API
 
 ### Authentication
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/auth/register` | Register: `{"username":"...","password":"..."}` |
-| `POST` | `/auth/login` | Login → `{"data":{"token":"...","user":{...}}}` |
 
-### Channels (require `Authorization: Bearer <token>`)
+| Method | Path | Body | Description |
+|---|---|---|---|
+| `POST` | `/auth/register` | `{"username":"...","password":"..."}` | Create account |
+| `POST` | `/auth/login` | `{"username":"...","password":"..."}` | Login → returns JWT |
+
+### Channels
+
+All endpoints require `Authorization: Bearer <token>`.
+
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/channels` | List all channels |
@@ -55,11 +75,13 @@ All configuration is via environment variables:
 | `GET` | `/api/channels/{id}/messages` | Message history (`?before=<id>&limit=50`) |
 
 ### Direct Messages
+
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/dm/{user_id}` | DM history with user (`?before=<id>&limit=50`) |
 
 ### Users
+
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/me` | Current user profile |
@@ -67,25 +89,33 @@ All configuration is via environment variables:
 | `GET` | `/api/users/{id}` | Get user by ID |
 
 ### WebSocket
-Connect: `ws://localhost:8080/ws?token=<JWT>`
+
+Connect: `ws://<host>/ws?token=<JWT>`
 
 Messages use a JSON envelope: `{"type":"<event>","payload":{...}}`
 
 **Client → Server:**
-- `subscribe` — `{"channel_ids":[1,2],"dm_user_ids":[3]}`
-- `message.send` — `{"channel_id":1,"content":"Hello"}`
-- `dm.send` — `{"recipient_id":3,"content":"Hey"}`
-- `typing.start` / `typing.stop` — `{"channel_id":1}`
+
+| Event | Payload |
+|---|---|
+| `subscribe` | `{"channel_ids":[1,2],"dm_user_ids":[3]}` |
+| `message.send` | `{"channel_id":1,"content":"Hello"}` |
+| `dm.send` | `{"recipient_id":3,"content":"Hey"}` |
+| `typing.start` / `typing.stop` | `{"channel_id":1}` |
 
 **Server → Client:**
-- `message.new` — new channel message
-- `dm.new` — new direct message
-- `typing.indicator` — typing status
+
+| Event | Description |
+|---|---|
+| `message.new` | New channel message |
+| `dm.new` | New direct message |
+| `typing.indicator` | Typing status update |
 
 ## Development
 
 ```bash
-make test    # Run all tests
+make test    # Run all tests (requires CGO_ENABLED=1)
 make lint    # Run go vet
+make build   # Compile binary to bin/
 make clean   # Remove build artifacts
 ```

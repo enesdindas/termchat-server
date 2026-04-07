@@ -1,0 +1,15 @@
+version: "3.9"
+
+services:
+  server:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - DB_PATH=/data/termchat.db
+      - JWT_SECRET=change-me-in-production
+      - SERVER_PORT=8080
+      - JWT_EXPIRY_HOURS=168
+    restart: unless-stopped

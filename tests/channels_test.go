@@ -237,3 +237,90 @@ func TestChannel_PublicAllowsSelfJoin(t *testing.T) {
 	assert.Equal(t, http.StatusOK, join.StatusCode)
 	join.Body.Close()
 }
+
+func TestChannel_PrivateVisibilityAndAccessControl(t *testing.T) {
+	srv, _ := newTestServer(t)
+	aliceToken := registerAndLogin(t, srv, "alice", "pass")
+	bobToken := registerAndLogin(t, srv, "bob", "pass")
+
+	resp := postJSON(t, srv, "/api/channels", map[string]interface{}{
+		"name":       "staff-only",
+		"is_private": true,
+	}, aliceToken)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var ar apiResponse
+	decodeBody(t, resp, &ar)
+	var ch models.Channel
+	require.NoError(t, json.Unmarshal(ar.Data, &ch))
+
+	// Non-member cannot fetch private channel directly.
+	getResp := getJSON(t, srv, "/api/channels/"+idStr(ch.ID), bobToken)
+	assert.Equal(t, http.StatusForbidden, getResp.StatusCode)
+	getResp.Body.Close()
+
+	// Non-member cannot list members.
+	membersResp := getJSON(t, srv, "/api/channels/"+idStr(ch.ID)+"/members", bobToken)
+	assert.Equal(t, http.StatusForbidden, membersResp.StatusCode)
+	membersResp.Body.Close()
+
+	// Non-member does not see it in channel list.
+	listResp := getJSON(t, srv, "/api/channels", bobToken)
+	require.Equal(t, http.StatusOK, listResp.StatusCode)
+	var listAR apiResponse
+	decodeBody(t, listResp, &listAR)
+	var channels []models.Channel
+	require.NoError(t, json.Unmarshal(listAR.Data, &channels))
+	for _, c := range channels {
+		assert.NotEqual(t, ch.ID, c.ID)
+	}
+}
+
+func TestChannel_AddMemberRequiresExistingUser(t *testing.T) {
+	srv, _ := newTestServer(t)
+	aliceToken := registerAndLogin(t, srv, "alice", "pass")
+
+	resp := postJSON(t, srv, "/api/channels", map[string]interface{}{
+		"name":       "team-private",
+		"is_private": true,
+	}, aliceToken)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var ar apiResponse
+	decodeBody(t, resp, &ar)
+	var ch models.Channel
+	require.NoError(t, json.Unmarshal(ar.Data, &ch))
+
+	addResp := postJSON(t, srv, "/api/channels/"+idStr(ch.ID)+"/members",
+		map[string]interface{}{"user_id": 999999}, aliceToken)
+	assert.Equal(t, http.StatusNotFound, addResp.StatusCode)
+	addResp.Body.Close()
+}
+
+func TestChannel_LeaveAndRemoveNotFoundSemantics(t *testing.T) {
+	srv, _ := newTestServer(t)
+	aliceToken := registerAndLogin(t, srv, "alice", "pass")
+	bobToken := registerAndLogin(t, srv, "bob", "pass")
+
+	leaveMissing := postJSON(t, srv, "/api/channels/999999/leave", nil, aliceToken)
+	assert.Equal(t, http.StatusNotFound, leaveMissing.StatusCode)
+	leaveMissing.Body.Close()
+
+	removeMissing := deleteJSON(t, srv, "/api/channels/999999/members/1", aliceToken)
+	assert.Equal(t, http.StatusNotFound, removeMissing.StatusCode)
+	removeMissing.Body.Close()
+
+	// Create a real channel and ensure removing a non-member returns 404.
+	createResp := postJSON(t, srv, "/api/channels", map[string]interface{}{
+		"name":       "real-room",
+		"is_private": false,
+	}, aliceToken)
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+	var createAR apiResponse
+	decodeBody(t, createResp, &createAR)
+	var ch models.Channel
+	require.NoError(t, json.Unmarshal(createAR.Data, &ch))
+
+	bobID := userIDFromToken(t, srv, bobToken)
+	removeNonMember := deleteJSON(t, srv, "/api/channels/"+idStr(ch.ID)+"/members/"+idStr(bobID), aliceToken)
+	assert.Equal(t, http.StatusNotFound, removeNonMember.StatusCode)
+	removeNonMember.Body.Close()
+}

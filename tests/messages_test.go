@@ -74,3 +74,28 @@ func TestListUsers(t *testing.T) {
 	require.NoError(t, json.Unmarshal(ar.Data, &users))
 	assert.Len(t, users, 2)
 }
+
+func TestMessages_PrivateChannelRequiresMembership(t *testing.T) {
+	srv, _ := newTestServer(t)
+	aliceToken := registerAndLogin(t, srv, "alice", "pass")
+	bobToken := registerAndLogin(t, srv, "bob", "pass")
+
+	createResp := postJSON(t, srv, "/api/channels", map[string]interface{}{
+		"name":       "sec-msg",
+		"is_private": true,
+	}, aliceToken)
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+	var ar apiResponse
+	decodeBody(t, createResp, &ar)
+	var ch models.Channel
+	require.NoError(t, json.Unmarshal(ar.Data, &ch))
+
+	msgResp := getJSON(t, srv, "/api/channels/"+idStr(ch.ID)+"/messages", bobToken)
+	assert.Equal(t, http.StatusForbidden, msgResp.StatusCode)
+	msgResp.Body.Close()
+
+	// Owner/member can read.
+	okResp := getJSON(t, srv, "/api/channels/"+idStr(ch.ID)+"/messages", aliceToken)
+	assert.Equal(t, http.StatusOK, okResp.StatusCode)
+	okResp.Body.Close()
+}

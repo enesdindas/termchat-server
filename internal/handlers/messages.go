@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/ns/termchat/server/internal/auth"
 	"github.com/ns/termchat/server/internal/models"
 )
 
@@ -18,6 +19,10 @@ func (h *MessageHandler) GetChannelMessages(w http.ResponseWriter, r *http.Reque
 	channelID := parseID(chi.URLParam(r, "id"))
 	if channelID == 0 {
 		writeError(w, http.StatusBadRequest, "INVALID_PARAM", "invalid id")
+		return
+	}
+	userID := auth.GetUserID(r)
+	if !requireChannelReadable(w, h.DB, channelID, userID) {
 		return
 	}
 

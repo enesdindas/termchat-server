@@ -73,6 +73,31 @@ func ListChannels(db *sql.DB) ([]Channel, error) {
 	return channels, rows.Err()
 }
 
+func ListChannelsVisibleToUser(db *sql.DB, userID int64) ([]Channel, error) {
+	rows, err := db.Query(`
+		SELECT c.id, c.name, c.description, c.owner_id, c.is_private, c.created_at
+		FROM channels c
+		LEFT JOIN channel_members cm
+			ON cm.channel_id = c.id AND cm.user_id = ?
+		WHERE c.is_private = 0 OR cm.user_id IS NOT NULL
+		ORDER BY c.name
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list channels visible: %w", err)
+	}
+	defer rows.Close()
+
+	var channels []Channel
+	for rows.Next() {
+		var ch Channel
+		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Description, &ch.OwnerID, &ch.IsPrivate, &ch.CreatedAt); err != nil {
+			return nil, err
+		}
+		channels = append(channels, ch)
+	}
+	return channels, rows.Err()
+}
+
 func JoinChannel(db *sql.DB, channelID, userID int64) error {
 	_, err := db.Exec(
 		"INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)",
@@ -117,6 +142,32 @@ func IsOwner(db *sql.DB, channelID, userID int64) (bool, error) {
 		return false, fmt.Errorf("check owner: %w", err)
 	}
 	return ownerID == userID, nil
+}
+
+func ChannelExists(db *sql.DB, channelID int64) (bool, error) {
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM channels WHERE id = ?", channelID).Scan(&count); err != nil {
+		return false, fmt.Errorf("channel exists: %w", err)
+	}
+	return count > 0, nil
+}
+
+func CanReadChannel(db *sql.DB, channelID, userID int64) (bool, bool, error) {
+	ch, err := GetChannel(db, channelID)
+	if err != nil {
+		return false, false, fmt.Errorf("can read channel: %w", err)
+	}
+	if ch == nil {
+		return false, false, nil
+	}
+	if !ch.IsPrivate {
+		return true, true, nil
+	}
+	isMember, err := IsMember(db, channelID, userID)
+	if err != nil {
+		return false, true, fmt.Errorf("can read channel: %w", err)
+	}
+	return isMember, true, nil
 }
 
 func ListMembers(db *sql.DB, channelID int64) ([]ChannelMember, error) {

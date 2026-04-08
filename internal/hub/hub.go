@@ -14,12 +14,12 @@ import (
 )
 
 type Hub struct {
-	db         *sql.DB
-	jwtSecret  string
-	mu         sync.RWMutex
-	clients    map[int64]*Client                 // userID → client
-	chanSubs   map[int64]map[int64]*Client        // channelID → userID → client
-	dmSubs     map[int64]map[int64]*Client        // userID → partnerID → client (bidirectional)
+	db        *sql.DB
+	jwtSecret string
+	mu        sync.RWMutex
+	clients   map[int64]*Client           // userID → client
+	chanSubs  map[int64]map[int64]*Client // channelID → userID → client
+	dmSubs    map[int64]map[int64]*Client // userID → partnerID → client (bidirectional)
 
 	register   chan *Client
 	unregister chan *Client
@@ -75,8 +75,26 @@ func (h *Hub) handleIncoming(msg IncomingMessage) {
 		if err := json.Unmarshal(msg.Envelope.Payload, &p); err != nil {
 			return
 		}
-		h.mu.Lock()
+		var allowedChannelIDs []int64
 		for _, chID := range p.ChannelIDs {
+			canRead, exists, err := models.CanReadChannel(h.db, chID, msg.Client.UserID)
+			if err != nil {
+				log.Printf("subscribe auth check error: %v", err)
+				h.sendError(msg.Client, "INTERNAL", "failed to validate channel access")
+				continue
+			}
+			if !exists {
+				h.sendError(msg.Client, "NOT_FOUND", "channel not found")
+				continue
+			}
+			if !canRead {
+				h.sendError(msg.Client, "FORBIDDEN", "not a channel member")
+				continue
+			}
+			allowedChannelIDs = append(allowedChannelIDs, chID)
+		}
+		h.mu.Lock()
+		for _, chID := range allowedChannelIDs {
 			if h.chanSubs[chID] == nil {
 				h.chanSubs[chID] = make(map[int64]*Client)
 			}
@@ -99,6 +117,16 @@ func (h *Hub) handleIncoming(msg IncomingMessage) {
 			return
 		}
 		if p.Content == "" || p.ChannelID == 0 {
+			return
+		}
+		isMember, err := models.IsMember(h.db, p.ChannelID, msg.Client.UserID)
+		if err != nil {
+			log.Printf("message auth check error: %v", err)
+			h.sendError(msg.Client, "INTERNAL", "failed to validate channel membership")
+			return
+		}
+		if !isMember {
+			h.sendError(msg.Client, "FORBIDDEN", "join the channel before sending messages")
 			return
 		}
 		m, err := models.CreateMessage(h.db, p.ChannelID, msg.Client.UserID, p.Content)
@@ -133,6 +161,16 @@ func (h *Hub) handleIncoming(msg IncomingMessage) {
 		if err := json.Unmarshal(msg.Envelope.Payload, &p); err != nil {
 			return
 		}
+		isMember, err := models.IsMember(h.db, p.ChannelID, msg.Client.UserID)
+		if err != nil {
+			log.Printf("typing auth check error: %v", err)
+			h.sendError(msg.Client, "INTERNAL", "failed to validate channel membership")
+			return
+		}
+		if !isMember {
+			h.sendError(msg.Client, "FORBIDDEN", "join the channel before sending typing indicators")
+			return
+		}
 		u, _ := models.GetUserByID(h.db, msg.Client.UserID)
 		username := ""
 		if u != nil {
@@ -146,6 +184,20 @@ func (h *Hub) handleIncoming(msg IncomingMessage) {
 			"is_typing":  isTyping,
 		}
 		h.broadcastToChannel(p.ChannelID, "typing.indicator", payload, msg.Client.UserID)
+	}
+}
+
+func (h *Hub) sendError(c *Client, code, message string) {
+	data, _ := json.Marshal(map[string]interface{}{
+		"type": "error",
+		"payload": map[string]string{
+			"code":    code,
+			"message": message,
+		},
+	})
+	select {
+	case c.send <- data:
+	default:
 	}
 }
 
@@ -163,12 +215,12 @@ func (h *Hub) BroadcastChannelMessage(m *models.Message) {
 
 func (h *Hub) BroadcastDM(dm *models.DirectMessage) {
 	payload := map[string]interface{}{
-		"id":                dm.ID,
-		"sender_id":         dm.SenderID,
-		"sender_username":   dm.SenderUsername,
-		"recipient_id":      dm.RecipientID,
-		"content":           dm.Content,
-		"created_at":        dm.CreatedAt,
+		"id":              dm.ID,
+		"sender_id":       dm.SenderID,
+		"sender_username": dm.SenderUsername,
+		"recipient_id":    dm.RecipientID,
+		"content":         dm.Content,
+		"created_at":      dm.CreatedAt,
 	}
 	data, _ := json.Marshal(map[string]interface{}{"type": "dm.new", "payload": payload})
 

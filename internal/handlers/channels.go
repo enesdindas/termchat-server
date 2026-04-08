@@ -18,7 +18,8 @@ type ChannelHandler struct {
 }
 
 func (h *ChannelHandler) List(w http.ResponseWriter, r *http.Request) {
-	channels, err := models.ListChannels(h.DB)
+	userID := auth.GetUserID(r)
+	channels, err := models.ListChannelsVisibleToUser(h.DB, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
 		return
@@ -64,6 +65,10 @@ func (h *ChannelHandler) Get(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_PARAM", "invalid id")
 		return
 	}
+	userID := auth.GetUserID(r)
+	if !requireChannelReadable(w, h.DB, id, userID) {
+		return
+	}
 	ch, err := models.GetChannel(h.DB, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
@@ -105,7 +110,25 @@ func (h *ChannelHandler) Leave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_PARAM", "invalid id")
 		return
 	}
+	exists, err := models.ChannelExists(h.DB, id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "channel not found")
+		return
+	}
 	userID := auth.GetUserID(r)
+	isMember, err := models.IsMember(h.DB, id, userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
+		return
+	}
+	if !isMember {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "membership not found")
+		return
+	}
 	if err := models.LeaveChannel(h.DB, id, userID); err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
 		return
@@ -117,6 +140,10 @@ func (h *ChannelHandler) Members(w http.ResponseWriter, r *http.Request) {
 	id := parseID(chi.URLParam(r, "id"))
 	if id == 0 {
 		writeError(w, http.StatusBadRequest, "INVALID_PARAM", "invalid id")
+		return
+	}
+	userID := auth.GetUserID(r)
+	if !requireChannelReadable(w, h.DB, id, userID) {
 		return
 	}
 	members, err := models.ListMembers(h.DB, id)
@@ -153,6 +180,15 @@ func (h *ChannelHandler) AddMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "only the channel owner can add members")
 		return
 	}
+	targetUser, err := models.GetUserByID(h.DB, body.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
+		return
+	}
+	if targetUser == nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
+		return
+	}
 	if err := models.JoinChannel(h.DB, id, body.UserID); err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
 		return
@@ -183,6 +219,24 @@ func (h *ChannelHandler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 	}
 	if targetID == ch.OwnerID {
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "cannot remove the channel owner")
+		return
+	}
+	targetUser, err := models.GetUserByID(h.DB, targetID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
+		return
+	}
+	if targetUser == nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "user not found")
+		return
+	}
+	isMember, err := models.IsMember(h.DB, id, targetID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "database error")
+		return
+	}
+	if !isMember {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "membership not found")
 		return
 	}
 	if err := models.LeaveChannel(h.DB, id, targetID); err != nil {

@@ -67,12 +67,21 @@ All endpoints require `Authorization: Bearer <token>`.
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/channels` | List all channels |
-| `POST` | `/api/channels` | Create channel: `{"name":"...","description":"..."}` |
+| `POST` | `/api/channels` | Create channel: `{"name":"...","description":"...","is_private":false}` |
 | `GET` | `/api/channels/{id}` | Get channel details |
-| `POST` | `/api/channels/{id}/join` | Join channel |
-| `POST` | `/api/channels/{id}/leave` | Leave channel |
+| `POST` | `/api/channels/{id}/join` | Self-join (public channels only — private returns 403) |
+| `POST` | `/api/channels/{id}/leave` | Self-leave |
 | `GET` | `/api/channels/{id}/members` | List channel members |
+| `POST` | `/api/channels/{id}/members` | Owner adds a user: `{"user_id":42}` |
+| `DELETE` | `/api/channels/{id}/members/{userID}` | Owner removes a user (or user removes themselves) |
 | `GET` | `/api/channels/{id}/messages` | Message history (`?before=<id>&limit=50`) |
+
+### Channel privacy
+
+Channels are public by default. Set `"is_private": true` when creating a channel to restrict it:
+
+- **Public channels** — any authenticated user may self-join via `POST /api/channels/{id}/join`.
+- **Private channels** — `POST /api/channels/{id}/join` returns `403 FORBIDDEN`. Only the channel owner can add members via `POST /api/channels/{id}/members`. The owner cannot be removed.
 
 ### Direct Messages
 

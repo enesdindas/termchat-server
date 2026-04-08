@@ -11,6 +11,7 @@ type Channel struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	OwnerID     int64     `json:"owner_id"`
+	IsPrivate   bool      `json:"is_private"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -20,10 +21,10 @@ type ChannelMember struct {
 	JoinedAt time.Time `json:"joined_at"`
 }
 
-func CreateChannel(db *sql.DB, name, description string, ownerID int64) (*Channel, error) {
+func CreateChannel(db *sql.DB, name, description string, ownerID int64, isPrivate bool) (*Channel, error) {
 	res, err := db.Exec(
-		"INSERT INTO channels (name, description, owner_id) VALUES (?, ?, ?)",
-		name, description, ownerID,
+		"INSERT INTO channels (name, description, owner_id, is_private) VALUES (?, ?, ?, ?)",
+		name, description, ownerID, isPrivate,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create channel: %w", err)
@@ -43,8 +44,8 @@ func CreateChannel(db *sql.DB, name, description string, ownerID int64) (*Channe
 func GetChannel(db *sql.DB, id int64) (*Channel, error) {
 	ch := &Channel{}
 	err := db.QueryRow(
-		"SELECT id, name, description, owner_id, created_at FROM channels WHERE id = ?", id,
-	).Scan(&ch.ID, &ch.Name, &ch.Description, &ch.OwnerID, &ch.CreatedAt)
+		"SELECT id, name, description, owner_id, is_private, created_at FROM channels WHERE id = ?", id,
+	).Scan(&ch.ID, &ch.Name, &ch.Description, &ch.OwnerID, &ch.IsPrivate, &ch.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -55,7 +56,7 @@ func GetChannel(db *sql.DB, id int64) (*Channel, error) {
 }
 
 func ListChannels(db *sql.DB) ([]Channel, error) {
-	rows, err := db.Query("SELECT id, name, description, owner_id, created_at FROM channels ORDER BY name")
+	rows, err := db.Query("SELECT id, name, description, owner_id, is_private, created_at FROM channels ORDER BY name")
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}
@@ -64,7 +65,7 @@ func ListChannels(db *sql.DB) ([]Channel, error) {
 	var channels []Channel
 	for rows.Next() {
 		var ch Channel
-		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Description, &ch.OwnerID, &ch.CreatedAt); err != nil {
+		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Description, &ch.OwnerID, &ch.IsPrivate, &ch.CreatedAt); err != nil {
 			return nil, err
 		}
 		channels = append(channels, ch)
@@ -104,6 +105,18 @@ func IsMember(db *sql.DB, channelID, userID int64) (bool, error) {
 		return false, fmt.Errorf("check membership: %w", err)
 	}
 	return count > 0, nil
+}
+
+func IsOwner(db *sql.DB, channelID, userID int64) (bool, error) {
+	var ownerID int64
+	err := db.QueryRow("SELECT owner_id FROM channels WHERE id = ?", channelID).Scan(&ownerID)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check owner: %w", err)
+	}
+	return ownerID == userID, nil
 }
 
 func ListMembers(db *sql.DB, channelID int64) ([]ChannelMember, error) {

@@ -57,6 +57,8 @@ func New(db *sql.DB, h *hub.Hub, jwtSecret string, jwtExpiryHours int) http.Hand
 		r.Post("/api/channels/{id}/join", channelH.Join)
 		r.Post("/api/channels/{id}/leave", channelH.Leave)
 		r.Get("/api/channels/{id}/members", channelH.Members)
+		r.Post("/api/channels/{id}/members", channelH.AddMember)
+		r.Delete("/api/channels/{id}/members/{userID}", channelH.RemoveMember)
 		r.Get("/api/channels/{id}/messages", msgH.GetChannelMessages)
 
 		r.Get("/api/dm/{user_id}", dmH.GetHistory)
